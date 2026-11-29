@@ -1,4 +1,15 @@
 class Category < VersionedRecord
+  include ResetsCurrentCycle
+
+  # Only these can change a CurrentCycle answer - see #is_current below and
+  # CurrentCycle's cycle_categories/current_category_ids. Any other update
+  # (title, description, manager...) cannot move which category is current.
+  CURRENT_CYCLE_ATTRIBUTES = %w[draft date parent_id taxonomy_id is_archive].freeze
+
+  after_commit :reset_current_cycle, on: [:create, :destroy]
+  after_commit :reset_current_cycle, on: :update,
+    if: -> { (saved_changes.keys & CURRENT_CYCLE_ATTRIBUTES).any? }
+
   belongs_to :taxonomy
   belongs_to :category, class_name: "Category", foreign_key: :parent_id, optional: true
   belongs_to :manager, class_name: "User", foreign_key: :manager_id, optional: true, inverse_of: :categories
@@ -43,15 +54,30 @@ class Category < VersionedRecord
 
   def is_current
     has_reporting_cycle_taxonomy? &&
+      !is_archive &&
       (draft ||
         (category.present? &&
-          (category.categories.published.length == 1 ||
+          (live_siblings.length == 1 ||
             (date.present? &&
-              category.categories.published.order(date: :desc).first == self
+              live_siblings.order(newest_first).first == self
             )
           )
         )
       )
+  end
+
+  # Archiving is a soft delete, so archived siblings drop out of the only-child
+  # count and the ordering alongside drafts.
+  def live_siblings
+    category.categories.published.where(is_archive: false)
+  end
+
+  # Undated siblings sort last so they cannot displace a dated one, and id
+  # breaks ties so that exactly one sibling wins a shared date rather than
+  # leaving it to the plan.
+  def newest_first
+    date = Category.arel_table[:date]
+    [date.desc.nulls_last, Category.arel_table[:id].desc]
   end
 
   def responsible_has_required_role
