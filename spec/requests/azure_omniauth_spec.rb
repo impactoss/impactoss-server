@@ -5,6 +5,7 @@ require "rails_helper"
 RSpec.describe "Azure AD sign in", type: :request do
   let(:provider) { :azure_activedirectory_v2 }
   let(:origin) { "http://client.example.com/login" }
+  let(:client_url) { "http://client.example.com" }
   let(:groups) { [] }
   let(:info) { {email: "jane.doe@example.com", first_name: "Jane", last_name: "Doe", name: "Jane Doe"} }
 
@@ -24,6 +25,7 @@ RSpec.describe "Azure AD sign in", type: :request do
     allow(ENV).to receive(:[]).with("AZURE_GROUP_ADMIN").and_return("group-admin")
     allow(ENV).to receive(:[]).with("AZURE_GROUP_MANAGER").and_return("group-manager")
     allow(ENV).to receive(:[]).with("AZURE_GROUP_CONTRIBUTOR").and_return("group-contributor")
+    allow(ENV).to receive(:[]).with("CLIENT_URL").and_return(client_url)
 
     OmniAuth.config.test_mode = true
     OmniAuth.config.mock_auth[provider] = OmniAuth::AuthHash.new(
@@ -56,6 +58,65 @@ RSpec.describe "Azure AD sign in", type: :request do
     expect(response.location).to start_with(origin)
     expect(response.location).to include("auth_token=")
     expect(signed_in_user.email).to eq("jane.doe@example.com")
+  end
+
+  describe "redirect target" do
+    def attempt_sign_in(params)
+      get "/auth/#{provider}", params: {resource_class: "User"}.merge(params)
+      follow_redirect!
+    end
+
+    shared_examples "does not hand out a token" do
+      it do
+        attempt_sign_in(sign_in_params)
+        expect(response).not_to have_http_status(:redirect)
+        expect(response.body).not_to include("auth_token")
+      end
+    end
+
+    context "with an origin on another host" do
+      let(:sign_in_params) { {auth_origin_url: "https://attacker.example/steal"} }
+
+      include_examples "does not hand out a token"
+    end
+
+    context "with a look-alike host" do
+      let(:sign_in_params) { {auth_origin_url: "http://client.example.com.attacker.example/login"} }
+
+      include_examples "does not hand out a token"
+    end
+
+    context "with credentials-style host spoofing" do
+      let(:sign_in_params) { {auth_origin_url: "http://client.example.com@attacker.example/login"} }
+
+      include_examples "does not hand out a token"
+    end
+
+    context "with the CLIENT_URL host but a different scheme" do
+      let(:sign_in_params) { {auth_origin_url: "https://client.example.com/login"} }
+
+      include_examples "does not hand out a token"
+    end
+
+    context "without CLIENT_URL set" do
+      let(:client_url) { nil }
+      let(:sign_in_params) { {auth_origin_url: origin} }
+
+      include_examples "does not hand out a token"
+    end
+
+    %w[newWindow inAppBrowser].each do |window_type|
+      context "with the #{window_type} popup flow" do
+        let(:sign_in_params) { {auth_origin_url: origin, omniauth_window_type: window_type} }
+
+        include_examples "does not hand out a token"
+
+        it "renders the refusal" do
+          attempt_sign_in(sign_in_params)
+          expect(response.body).to include("Sign-in method not supported")
+        end
+      end
+    end
   end
 
   describe "user name" do
