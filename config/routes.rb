@@ -5,6 +5,7 @@ Rails.application.routes.draw do
     at: "auth",
     controllers: {
       # sessions: "sessions",
+      passwords: "passwords",
       omniauth_callbacks: "impact_omniauth_callbacks"
     }
 
