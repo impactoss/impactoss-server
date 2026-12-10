@@ -27,9 +27,7 @@ PreCommit:
       - '**/*.svg'
   StandardRB:
     enabled: true
-    # command: ['bundle', 'exec', 'standardrb', '--fix']
     command: ['bundle', 'exec', 'standardrb']
-    quiet: false
   JsHint:
     enabled: true
     exclude:
